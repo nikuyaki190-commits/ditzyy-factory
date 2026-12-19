@@ -20,12 +20,18 @@ const {
   ButtonStyle,
   ActionRowBuilder,
   ComponentType,
+  EmbedBuilder,
 } = require('discord.js');
+
+// ===================== TAMPILAN =====================
+const COLOR = 0x4fc3f7; // biru muda pantai (ganti jika mau warna lain)
+const LOGO_URL =
+  'https://res.cloudinary.com/dtz0urit6/image/upload/q_auto:best,f_jpg/cloudinary-tools-uploads/uh9vb9y6f5wf7ckvdpcq';
+const LINE = '━━━━━━━━━━━━━━━━━━━━━━';
 
 const DATA_FILE = path.join(__dirname, 'data.json');
 const BACKUP_DIR = path.join(__dirname, 'backup');
 const TZ = 'Asia/Jakarta';
-const LINE = '━━━━━━━━━━━━━━━━━━━━━━';
 
 // ===================== FIELD CONFIG (diisi lewat prompt di Termux) =====================
 const FIELDS = [
@@ -134,8 +140,7 @@ function dayOf(key) {
 }
 
 function ranked(by) {
-  const list = Object.values(data.players);
-  return list.sort((a, b) =>
+  return Object.values(data.players).sort((a, b) =>
     by === 'coin'
       ? b.coins - a.coins || b.presents - a.presents
       : b.presents - a.presents || b.coins - a.coins
@@ -163,20 +168,37 @@ function isAdmin(i) {
   return Boolean(p && (p.has(PermissionFlagsBits.Administrator) || p.has(PermissionFlagsBits.ManageGuild)));
 }
 
-function boardText(by, limit = 10) {
-  const list = ranked(by).slice(0, limit);
-  if (!list.length) return '_Belum ada data pemain._';
-  const medals = ['🥇', '🥈', '🥉'];
-  return list
-    .map(
-      (p, i) =>
-        `${medals[i] || `**${i + 1}.**`} **${p.name}**\n🪙 ${fmt(p.coins)} | 🎁 ${fmt(p.presents)} | 🎮 ${fmt(p.matches)}`
-    )
-    .join('\n\n');
+// Tabel leaderboard dalam code block agar kolomnya rata
+function boardTable(list, maxLen = 950) {
+  if (!list.length) return 'Belum ada data pemain.';
+  const nameW = Math.min(12, Math.max(4, ...list.map((p) => p.name.length)));
+  const head =
+    '#'.padEnd(3) +
+    'NAME'.padEnd(nameW) +
+    ' ' +
+    'COIN'.padStart(8) +
+    ' ' +
+    'PRESENT'.padStart(8) +
+    ' ' +
+    'MATCH'.padStart(6);
+  const rows = list.map(
+    (p, i) =>
+      String(i + 1).padEnd(3) +
+      p.name.slice(0, nameW).padEnd(nameW) +
+      ' ' +
+      fmt(p.coins).padStart(8) +
+      ' ' +
+      fmt(p.presents).padStart(8) +
+      ' ' +
+      fmt(p.matches).padStart(6)
+  );
+  let text = [head, '-'.repeat(head.length), ...rows].join('\n');
+  if (text.length > maxLen) text = text.slice(0, maxLen) + '\n…';
+  return '```\n' + text + '\n```';
 }
 
-// ===================== TAMPILAN =====================
-function buildMetric() {
+// ===================== EMBED =====================
+function buildMetricEmbed() {
   const t = totals();
   const count = Object.keys(data.players).length;
   const sort = data.config.sortBy || 'present';
@@ -184,72 +206,112 @@ function buildMetric() {
   const target = Number(data.config.dailyTarget) || 0;
   const pct = target ? Math.round((today.presents / target) * 100) : 0;
 
-  const text = [
-    `👑 **${brand()}**`,
-    LINE,
-    `📊 **FLEET METRIC**`,
-    LINE,
-    '',
-    `👥 Total Players    : ${fmt(count)}`,
-    `🪙 Total Coins      : ${fmt(t.coins)}`,
-    `🎁 Total Presents   : ${fmt(t.presents)}`,
-    `🎮 Total Matches    : ${fmt(t.matches)}`,
-    '',
-    `🏆 **PLAYER LEADERBOARD** (urut: ${sort})`,
-    LINE,
-    boardText(sort),
-    '',
-    LINE,
-    `📈 **TODAY'S PROGRESS**`,
-    `🪙 +${fmt(today.coins)} Coins`,
-    `🎁 +${fmt(today.presents)} Presents`,
-    `🎮 +${fmt(today.matches)} Matches`,
-    '',
-    target
-      ? `🎯 **Fleet Target** (${fmt(target)} Presents)\n${bar(pct)} ${pct}%`
-      : `🎯 **Fleet Target** belum diatur`,
-    '',
-    `🔄 Last Updated: ${nowWIB()}`,
-    `👑 Made By ${brand()}`,
-  ].join('\n');
-
-  return text.slice(0, 1990);
+  return new EmbedBuilder()
+    .setColor(COLOR)
+    .setTitle(`👑 ${brand().toUpperCase()}`)
+    .setDescription(`${LINE}\n📊 **FLEET METRIC**\n${LINE}`)
+    .setThumbnail(LOGO_URL)
+    .addFields(
+      { name: '👥 Total Players', value: fmt(count), inline: true },
+      { name: '🪙 Total Coins', value: fmt(t.coins), inline: true },
+      { name: '🎁 Total Presents', value: fmt(t.presents), inline: true },
+      { name: '🎮 Total Matches', value: fmt(t.matches), inline: true },
+      {
+        name: `🏆 Leaderboard (urut: ${sort})`,
+        value: boardTable(ranked(sort).slice(0, 10)),
+      },
+      {
+        name: '📈 Today\'s Progress',
+        value: `🪙 +${fmt(today.coins)} Coins\n🎁 +${fmt(today.presents)} Presents\n🎮 +${fmt(today.matches)} Matches`,
+      },
+      {
+        name: '🎯 Fleet Target',
+        value: target
+          ? `${fmt(today.presents)} / ${fmt(target)} Presents\n\`${bar(pct)}\` ${pct}%`
+          : 'Belum diatur',
+      }
+    )
+    .setFooter({ text: `Made By ${brand()} • Last Updated ${nowWIB()}` });
 }
 
-function buildProfile(p) {
+function buildProfileEmbed(p) {
   const rp = ranked('present').indexOf(p) + 1;
   const rc = ranked('coin').indexOf(p) + 1;
-  const avgP = p.matches ? p.presents / p.matches : 0;
   const avgC = p.matches ? p.coins / p.matches : 0;
+  const avgP = p.matches ? p.presents / p.matches : 0;
   const f1 = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 1 });
 
-  return [
-    `👤 **PROFILE: ${p.name}**`,
-    LINE,
-    `🏆 Rank Present : #${rp}`,
-    `🏆 Rank Coin    : #${rc}`,
-    '',
-    `🪙 Total Coin    : ${fmt(p.coins)}`,
-    `🎁 Total Present : ${fmt(p.presents)}`,
-    `🎮 Total Match   : ${fmt(p.matches)}`,
-    '',
-    `📊 Rata-rata Coin/Match    : ${f1(avgC)}`,
-    `📊 Rata-rata Present/Match : ${f1(avgP)}`,
-  ].join('\n');
+  return new EmbedBuilder()
+    .setColor(COLOR)
+    .setTitle(`👤 PROFILE: ${p.name}`)
+    .setDescription(LINE)
+    .setThumbnail(LOGO_URL)
+    .addFields(
+      { name: '🏆 Rank Present', value: `#${rp}`, inline: true },
+      { name: '🏆 Rank Coin', value: `#${rc}`, inline: true },
+      { name: '🎮 Total Match', value: fmt(p.matches), inline: true },
+      { name: '🪙 Total Coin', value: fmt(p.coins), inline: true },
+      { name: '🎁 Total Present', value: fmt(p.presents), inline: true },
+      {
+        name: '📊 Rata-rata per Match',
+        value: `🪙 ${f1(avgC)} Coin\n🎁 ${f1(avgP)} Present`,
+      }
+    )
+    .setFooter({ text: `Made By ${brand()}` });
 }
 
-function buildHistory(days) {
-  const keys = Object.keys(data.daily).sort().reverse().slice(0, days);
-  if (!keys.length) return '_Belum ada riwayat._';
+function buildLeaderboardEmbed(by) {
+  return new EmbedBuilder()
+    .setColor(COLOR)
+    .setTitle(`🏆 LEADERBOARD ${brand().toUpperCase()}`)
+    .setDescription(`urut: **${by}**\n${LINE}\n${boardTable(ranked(by).slice(0, 15), 3900)}`)
+    .setThumbnail(LOGO_URL)
+    .setFooter({ text: `Made By ${brand()} • ${nowWIB()}` });
+}
+
+function buildHistoryEmbed(days) {
   const target = Number(data.config.dailyTarget) || 0;
+  const keys = Object.keys(data.daily).sort().reverse().slice(0, days);
 
-  const lines = keys.map((k) => {
-    const d = data.daily[k];
-    const pct = target ? ` | 🎯 ${Math.round((d.presents / target) * 100)}%` : '';
-    return `📅 **${labelDate(k)}**\n🪙 +${fmt(d.coins)} | 🎁 +${fmt(d.presents)} | 🎮 +${fmt(d.matches)}${pct}`;
-  });
+  const embed = new EmbedBuilder()
+    .setColor(COLOR)
+    .setTitle('📜 RIWAYAT HARIAN')
+    .setDescription(keys.length ? LINE : '_Belum ada riwayat._')
+    .setThumbnail(LOGO_URL)
+    .setFooter({ text: `Made By ${brand()}` });
 
-  return `📜 **RIWAYAT ${keys.length} HARI TERAKHIR**\n${LINE}\n\n${lines.join('\n\n')}`.slice(0, 1990);
+  if (keys.length) {
+    embed.addFields(
+      keys.map((k) => {
+        const d = data.daily[k];
+        const pct = target ? ` | 🎯 ${Math.round((d.presents / target) * 100)}%` : '';
+        return {
+          name: `📅 ${labelDate(k)}`,
+          value: `🪙 +${fmt(d.coins)} | 🎁 +${fmt(d.presents)} | 🎮 +${fmt(d.matches)}${pct}`,
+        };
+      })
+    );
+  }
+  return embed;
+}
+
+function buildHelpEmbed() {
+  return new EmbedBuilder()
+    .setColor(COLOR)
+    .setTitle(`📖 DAFTAR PERINTAH — ${brand().toUpperCase()}`)
+    .setDescription(LINE)
+    .setThumbnail(LOGO_URL)
+    .addFields(
+      { name: '/setup', value: 'Atur channel notifikasi & rekap (admin)' },
+      { name: '/metric', value: 'Lihat fleet metric' },
+      { name: '/leaderboard', value: 'Peringkat pemain' },
+      { name: '/profile username', value: 'Statistik lengkap satu pemain' },
+      { name: '/history hari', value: 'Riwayat reward per hari' },
+      { name: '/rescan', value: 'Baca ulang channel notifikasi (admin)' },
+      { name: '/reset', value: 'Reset present semua pemain (admin)' },
+      { name: '/ping', value: 'Cek koneksi bot' }
+    )
+    .setFooter({ text: `Made By ${brand()}` });
 }
 
 // ===================== PARSER MATCH REPORT =====================
@@ -350,7 +412,7 @@ function processMessage(message) {
   return false;
 }
 
-// Baca ulang seluruh channel notifikasi dari awal (urut lama → baru)
+// Baca ulang seluruh channel notifikasi dari awal (lama → baru)
 async function rescanChannel(channel) {
   let before;
   const all = [];
@@ -383,17 +445,17 @@ async function doRefresh() {
   const channel = await client.channels.fetch(recapChannelId).catch(() => null);
   if (!channel) return;
 
-  const content = buildMetric();
+  const embed = buildMetricEmbed();
 
   if (recapMessageId) {
     const msg = await channel.messages.fetch(recapMessageId).catch(() => null);
     if (msg) {
-      await msg.edit({ content, embeds: [] });
+      await msg.edit({ content: '', embeds: [embed] });
       return;
     }
   }
 
-  const sent = await channel.send({ content });
+  const sent = await channel.send({ embeds: [embed] });
   data.settings.recapMessageId = sent.id;
   saveData();
 }
@@ -444,7 +506,7 @@ client.on(Events.MessageCreate, async (message) => {
 const commands = [
   new SlashCommandBuilder()
     .setName('setup')
-    .setDescription('Atur channel notifikasi dan channel rekap (admin)')
+    .setDescription('Atur channel notifikasi dan rekap (admin)')
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .addChannelOption((o) =>
       o.setName('notifikasi').setDescription('Channel tempat Match Report masuk').setRequired(true))
@@ -473,7 +535,7 @@ const commands = [
     .setName('history')
     .setDescription('Riwayat reward per hari')
     .addIntegerOption((o) =>
-      o.setName('hari').setDescription('Berapa hari terakhir (1-30)').setMinValue(1).setMaxValue(30)),
+      o.setName('hari').setDescription('Berapa hari terakhir (1-25)').setMinValue(1).setMaxValue(25)),
 
   new SlashCommandBuilder()
     .setName('rescan')
@@ -488,20 +550,6 @@ const commands = [
   new SlashCommandBuilder().setName('ping').setDescription('Cek koneksi bot'),
   new SlashCommandBuilder().setName('help').setDescription('Daftar perintah'),
 ];
-
-const HELP_TEXT = [
-  `📖 **DAFTAR PERINTAH — ${brand()}**`,
-  LINE,
-  '`/setup` — atur channel notifikasi & rekap (admin)',
-  '`/metric` — lihat fleet metric',
-  '`/leaderboard` — peringkat pemain',
-  '`/profile username` — statistik satu pemain',
-  '`/history hari` — riwayat reward per hari',
-  '`/rescan` — baca ulang channel notifikasi (admin)',
-  '`/reset` — reset present semua pemain (admin)',
-  '`/ping` — cek koneksi bot',
-  '`/help` — daftar perintah ini',
-].join('\n');
 
 async function denyAdmin(i) {
   return i.reply({ content: '⛔ Perintah ini khusus admin.', flags: MessageFlags.Ephemeral });
@@ -530,12 +578,11 @@ client.on(Events.InteractionCreate, async (i) => {
       }
 
       case 'metric':
-        return i.reply({ content: buildMetric() });
+        return i.reply({ embeds: [buildMetricEmbed()] });
 
       case 'leaderboard': {
         const by = i.options.getString('urut') || data.config.sortBy || 'present';
-        const text = `🏆 **LEADERBOARD ${brand()}** (urut: ${by})\n${LINE}\n${boardText(by, 15)}`;
-        return i.reply({ content: text.slice(0, 1990) });
+        return i.reply({ embeds: [buildLeaderboardEmbed(by)] });
       }
 
       case 'profile': {
@@ -544,12 +591,12 @@ client.on(Events.InteractionCreate, async (i) => {
         if (!p) {
           return i.reply({ content: `❌ Pemain **${name}** tidak ditemukan.`, flags: MessageFlags.Ephemeral });
         }
-        return i.reply({ content: buildProfile(p) });
+        return i.reply({ embeds: [buildProfileEmbed(p)] });
       }
 
       case 'history': {
         const days = i.options.getInteger('hari') || 7;
-        return i.reply({ content: buildHistory(days) });
+        return i.reply({ embeds: [buildHistoryEmbed(days)] });
       }
 
       case 'rescan': {
@@ -617,7 +664,7 @@ client.on(Events.InteractionCreate, async (i) => {
         return i.reply(`🏓 Pong! WebSocket ${client.ws.ping} ms`);
 
       case 'help':
-        return i.reply({ content: HELP_TEXT });
+        return i.reply({ embeds: [buildHelpEmbed()] });
     }
   } catch (err) {
     console.error(`Error /${i.commandName}:`, err);
@@ -678,7 +725,7 @@ client.once(Events.ClientReady, async (c) => {
 
   await refreshRecap();
 
-  // Rekap otomatis di-update saat ganti hari (00:00 WIB), supaya progress harian kembali 0
+  // Rekap di-update saat ganti hari (00:00 WIB) supaya progress harian kembali 0
   let lastDay = todayKey();
   setInterval(() => {
     const now = todayKey();
